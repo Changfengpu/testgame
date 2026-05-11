@@ -1,0 +1,1438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>生日惊喜 - 像素日式RPG</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&family=Noto+Sans+SC:wght@400;700&display=swap');
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f0f23 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Noto Sans SC', sans-serif;
+            overflow: hidden;
+        }
+        
+        .game-title {
+            font-family: 'ZCOOL KuaiLe', cursive;
+            font-size: 2.5rem;
+            color: #ff6b6b;
+            text-shadow: 4px 4px 0 #c92a2a, 6px 6px 10px rgba(0,0,0,0.5);
+            margin-bottom: 20px;
+            letter-spacing: 4px;
+            animation: titleFloat 3s ease-in-out infinite;
+        }
+        
+        @keyframes titleFloat {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+        
+        .game-container {
+            position: relative;
+            border: 8px solid #4a3728;
+            border-radius: 4px;
+            box-shadow: 
+                0 0 0 4px #6b4423,
+                0 10px 40px rgba(0,0,0,0.6),
+                inset 0 0 20px rgba(0,0,0,0.3);
+            background: #2d2d2d;
+        }
+        
+        canvas {
+            display: block;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        
+        .controls-hint {
+            margin-top: 20px;
+            color: #aaa;
+            font-size: 0.9rem;
+            display: flex;
+            gap: 30px;
+            align-items: center;
+        }
+        
+        .key {
+            display: inline-block;
+            background: linear-gradient(180deg, #555 0%, #333 100%);
+            border: 2px solid #666;
+            border-radius: 4px;
+            padding: 4px 10px;
+            font-size: 0.8rem;
+            color: #fff;
+            box-shadow: 0 3px 0 #222;
+            margin: 0 2px;
+        }
+        
+        .scanlines {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            pointer-events: none;
+            background: repeating-linear-gradient(
+                0deg,
+                rgba(0, 0, 0, 0.1) 0px,
+                rgba(0, 0, 0, 0.1) 1px,
+                transparent 1px,
+                transparent 2px
+            );
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <h1 class="game-title">生日惊喜</h1>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="640" height="480"></canvas>
+        <div class="scanlines"></div>
+    </div>
+    <div class="controls-hint">
+        <span><span class="key">↑</span><span class="key">↓</span><span class="key">←</span><span class="key">→</span> 移动</span>
+        <span><span class="key">空格</span> 确认/交互</span>
+    </div>
+
+    <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+
+    const TILE = 32;
+    const COLS = canvas.width / TILE;
+    const ROWS = canvas.height / TILE;
+
+    const COLORS = {
+        wall: '#8B7355',
+        wallLight: '#A08060',
+        floor: '#6B4423',
+        floorLight: '#8B5A2B',
+        door: '#4A3728',
+        doorFrame: '#6B4423',
+        table: '#8B4513',
+        chair: '#A0522D',
+        couch: '#8B0000',
+        couchLight: '#A52A2A',
+        bookcase: '#654321',
+        bed: '#DEB887',
+        bedPillow: '#FFF8DC',
+        window: '#191970',
+        windowLight: '#4169E1',
+        moon: '#FFFFCC',
+        plant: '#228B22',
+        pot: '#8B4513',
+        fridge: '#D3D3D3',
+        stove: '#696969',
+        counter: '#DEB887',
+        sink: '#C0C0C0',
+        photo: '#FFD700',
+        letter: '#FFFACD',
+        diary: '#8B4513',
+        cake: '#FFB6C1',
+        candle: '#FFA500',
+        fire: '#FFD700',
+        playerShirt: '#4A90D9',
+        playerPants: '#2F4F4F',
+        playerSkin: '#FFDAB9',
+        wifeDress: '#FF69B4',
+        wifeSkin: '#FFDAB9',
+        friend1: '#32CD32',
+        friend2: '#9370DB',
+        friend3: '#FF6347',
+        friend4: '#20B2AA',
+        textBg: 'rgba(0, 0, 0, 0.85)',
+        textColor: '#FFFFFF',
+        interactHint: '#FFD700'
+    };
+
+    const GameState = {
+        INTRO: 'intro',
+        LIVING_ROOM: 'living_room',
+        KITCHEN: 'kitchen',
+        STUDY: 'study',
+        BEDROOM: 'bedroom',
+        FINALE: 'finale',
+        END: 'end'
+    };
+
+    let gameState = GameState.INTRO;
+    let player = {
+        x: 320,
+        y: 350,
+        width: 24,
+        height: 32,
+        speed: 3,
+        direction: 'down',
+        isMoving: false,
+        frame: 0,
+        frameTimer: 0
+    };
+
+    let inventory = [];
+    let dialogQueue = [];
+    let currentDialog = null;
+    let dialogCharIndex = 0;
+    let dialogTimer = 0;
+    let showInteractHint = false;
+    let nearObject = null;
+    let sceneTransition = 0;
+    let sceneTransitionDir = 0;
+    let particles = [];
+    let finalePhase = 0;
+    let finaleTimer = 0;
+    let tearDrop = 0;
+    let introText = '';
+    let introIndex = 0;
+    let introTimer = 0;
+    let flags = {
+        readLetter: false,
+        foundPhoto: false,
+        gotApronKey: false,
+        readDiary: false,
+        foundStudyBox: false,
+        openedBedroom: false,
+        readBedLetter: false,
+        wifeAppeared: false,
+        friendsAppeared: false
+    };
+
+    const keys = {
+        up: false,
+        down: false,
+        left: false,
+        right: false,
+        interact: false,
+        interactPressed: false
+    };
+
+    const scenes = {
+        living_room: {
+            walls: [
+                { x: 0, y: 0, w: 640, h: 80 },
+                { x: 0, y: 80, w: 80, h: 320 },
+                { x: 0, y: 400, w: 200, h: 80 },
+                { x: 280, y: 400, w: 120, h: 80 },
+                { x: 480, y: 400, w: 160, h: 80 },
+                { x: 560, y: 80, w: 80, h: 320 }
+            ],
+            objects: [
+                { id: 'letter', name: '信件', x: 280, y: 180, w: 48, h: 32, type: 'interact',
+                    interact: () => {
+                        if (!flags.readLetter) {
+                            flags.readLetter = true;
+                            showDialog([
+                                { speaker: '信件', text: '亲爱的老公：\n今天下班早点回家哦，\n我有重要的事情要告诉你。\n——永远爱你的妻子\n\n（信纸上还沾着一点面粉...' }
+                            ]);
+                        } else {
+                            showDialog([
+                                { speaker: '信件', text: '今天下班早点回家哦，\n我有重要的事情要告诉你。' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'photo', name: '照片框', x: 480, y: 150, w: 40, h: 48, type: 'interact',
+                    interact: () => {
+                        if (!flags.foundPhoto) {
+                            flags.foundPhoto = true;
+                            showDialog([
+                                { speaker: '照片框', text: '这是一张结婚照...',
+                                    next: () => {
+                                        showDialog([
+                                            { speaker: '', text: '（照片背面写着：我们最爱的地方——书房）' }
+                                        ]);
+                                    }
+                                }
+                            ]);
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '照片背面写着：\n"我们最爱的地方——书房"' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'couch', name: '沙发', x: 120, y: 200, w: 120, h: 64, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '一张舒适的沙发，\n上面放着她常盖的毛毯。' }
+                        ]);
+                    }
+                },
+                { id: 'door_kitchen', name: '厨房', x: 590, y: 250, w: 50, h: 80, type: 'door',
+                    interact: () => {
+                        changeScene(GameState.KITCHEN);
+                    }
+                },
+                { id: 'door_study', name: '书房', x: 350, y: 420, w: 64, h: 60, type: 'door',
+                    interact: () => {
+                        changeScene(GameState.STUDY);
+                    }
+                },
+                { id: 'door_bedroom', name: '主卧', x: 50, y: 420, w: 64, h: 60, type: 'door',
+                    interact: () => {
+                        if (inventory.includes('bedroom_key')) {
+                            changeScene(GameState.BEDROOM);
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '主卧的门锁着...\n需要找到钥匙。' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'tv', name: '电视柜', x: 420, y: 280, w: 80, h: 50, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '电视柜上放着一些\n你们的合照。' }
+                        ]);
+                    }
+                }
+            ]
+        },
+        kitchen: {
+            walls: [
+                { x: 0, y: 0, w: 640, h: 80 },
+                { x: 0, y: 80, w: 80, h: 320 },
+                { x: 560, y: 80, w: 80, h: 320 },
+                { x: 0, y: 400, w: 640, h: 80 }
+            ],
+            objects: [
+                { id: 'door_living', name: '客厅', x: 10, y: 250, w: 50, h: 80, type: 'door',
+                    interact: () => {
+                        changeScene(GameState.LIVING_ROOM);
+                    }
+                },
+                { id: 'fridge', name: '冰箱', x: 100, y: 120, w: 60, h: 100, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '冰箱里有一些做蛋糕的材料，\n还有她最喜欢的草莓。' }
+                        ]);
+                    }
+                },
+                { id: 'counter', name: '料理台', x: 220, y: 120, w: 200, h: 60, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '料理台上放着\n切好的水果和面粉。' }
+                        ]);
+                    }
+                },
+                { id: 'apron', name: '围裙', x: 480, y: 180, w: 48, h: 64, type: 'interact',
+                    interact: () => {
+                        if (!flags.gotApronKey) {
+                            flags.gotApronKey = true;
+                            inventory.push('study_key');
+                            showDialog([
+                                { speaker: '', text: '这是她的围裙！',
+                                    next: () => {
+                                        showDialog([
+                                            { speaker: '', text: '（在围裙口袋里发现了一把钥匙）\n\n获得【书房钥匙】' }
+                                        ]);
+                                    }
+                                }
+                            ]);
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '她的围裙挂在墙上，\n口袋已经空了。' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'stove', name: '燃气灶', x: 220, y: 200, w: 100, h: 80, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '灶台擦得很干净，\n上面放着平底锅。' }
+                        ]);
+                    }
+                }
+            ]
+        },
+        study: {
+            walls: [
+                { x: 0, y: 0, w: 640, h: 80 },
+                { x: 0, y: 80, w: 80, h: 320 },
+                { x: 560, y: 80, w: 80, h: 320 },
+                { x: 200, y: 400, w: 240, h: 80 }
+            ],
+            objects: [
+                { id: 'door_living', name: '客厅', x: 300, y: 420, w: 64, h: 60, type: 'door',
+                    interact: () => {
+                        changeScene(GameState.LIVING_ROOM);
+                    }
+                },
+                { id: 'desk', name: '书桌', x: 400, y: 200, w: 120, h: 80, type: 'decoration',
+                    interact: () => {
+                        if (!flags.readDiary) {
+                            flags.readDiary = true;
+                            showDialog([
+                                { speaker: '日记本', text: 'XX月XX日 晴\n\n今天是个特别的日子...\n我要给老公一个惊喜！\n\n秘密就藏在书架的第三层...',
+                                    next: () => {
+                                        showDialog([
+                                            { speaker: '', text: '（书架第三层...）' }
+                                        ]);
+                                    }
+                                }
+                            ]);
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '书架第三层...\n那里一定有什么。' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'bookcase', name: '书架', x: 80, y: 150, w: 100, h: 180, type: 'interact',
+                    interact: () => {
+                        if (!flags.foundStudyBox) {
+                            flags.foundStudyBox = true;
+                            inventory.push('bedroom_key');
+                            showDialog([
+                                { speaker: '', text: '你翻看了书架第三层...',
+                                    next: () => {
+                                        showDialog([
+                                            { speaker: '', text: '（发现了一个精致的小盒子！）',
+                                                next: () => {
+                                                    showDialog([
+                                                        { speaker: '', text: '盒子里有一把钥匙和一张纸条：\n\n"亲爱的，今晚是我们的特别之夜...\n我在主卧等你。"',
+                                                            next: () => {
+                                                                showDialog([
+                                                                    { speaker: '', text: '获得【主卧钥匙】' }
+                                                                ]);
+                                                            }
+                                                        }
+                                                    ]);
+                                                }
+                                            }
+                                        ]);
+                                    }
+                                }
+                            ]);
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '书架上放着我们喜欢的书...' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'chair', name: '椅子', x: 450, y: 280, w: 48, h: 48, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '这是一把舒适的办公椅。' }
+                        ]);
+                    }
+                },
+                { id: 'lamp', name: '台灯', x: 500, y: 160, w: 32, h: 48, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '台灯散发着温暖的光芒。' }
+                        ]);
+                    }
+                }
+            ]
+        },
+        bedroom: {
+            walls: [
+                { x: 0, y: 0, w: 640, h: 80 },
+                { x: 0, y: 80, w: 80, h: 320 },
+                { x: 560, y: 80, w: 80, h: 320 },
+                { x: 200, y: 400, w: 240, h: 80 }
+            ],
+            objects: [
+                { id: 'door_living', name: '客厅', x: 300, y: 420, w: 64, h: 60, type: 'door',
+                    interact: () => {
+                        changeScene(GameState.LIVING_ROOM);
+                    }
+                },
+                { id: 'bed', name: '床', x: 150, y: 180, w: 160, h: 120, type: 'decoration',
+                    interact: () => {
+                        if (!flags.readBedLetter) {
+                            flags.readBedLetter = true;
+                            showDialog([
+                                { speaker: '信', text: '亲爱的老公：\n\n今天是5月21日...\n是你的生日啊！\n\n快去找找我在哪里～' }
+                            ]);
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '床上铺着整洁的被褥，\n枕头上还有淡淡的香味...' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'wardrobe', name: '衣柜', x: 420, y: 140, w: 100, h: 160, type: 'interact',
+                    interact: () => {
+                        if (!flags.wifeAppeared) {
+                            flags.wifeAppeared = true;
+                            showDialog([
+                                { speaker: '???', text: 'Surprise！！！',
+                                    next: () => {
+                                        showDialog([
+                                            { speaker: '妻子', text: '老公！生日快乐！！\n我等你好久了～' }
+                                        ]);
+                                    }
+                                }
+                            ], () => {
+                                setTimeout(() => {
+                                    changeScene(GameState.FINALE);
+                                }, 1500);
+                            });
+                        } else {
+                            showDialog([
+                                { speaker: '', text: '衣柜门开着，里面空空如也。' }
+                            ]);
+                        }
+                    }
+                },
+                { id: 'dresser', name: '梳妆台', x: 80, y: 320, w: 80, h: 60, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '梳妆台上放着她的化妆品，\n还有一张我们的合照。' }
+                        ]);
+                    }
+                },
+                { id: 'decoration', name: '装饰', x: 320, y: 100, w: 200, h: 60, type: 'decoration',
+                    interact: () => {
+                        showDialog([
+                            { speaker: '', text: '墙上挂着彩带和气球，\n这是...生日装饰？！' }
+                        ]);
+                    }
+                }
+            ]
+        }
+    };
+
+    function showDialog(dialogs, onComplete) {
+        dialogQueue = dialogs;
+        dialogQueue.onComplete = onComplete;
+        currentDialog = dialogQueue.shift();
+        dialogCharIndex = 0;
+        dialogTimer = 0;
+    }
+
+    function drawDialog() {
+        if (!currentDialog) return;
+
+        const boxHeight = 120;
+        const boxY = canvas.height - boxHeight - 20;
+        const boxX = 40;
+        const boxW = canvas.width - 80;
+
+        ctx.fillStyle = COLORS.textBg;
+        ctx.fillRect(boxX, boxY, boxW, boxHeight);
+        
+        ctx.strokeStyle = '#FFD700';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(boxX, boxY, boxW, boxHeight);
+
+        const padding = 20;
+        ctx.font = '18px "Noto Sans SC", sans-serif';
+        
+        if (currentDialog.speaker) {
+            ctx.fillStyle = '#FFD700';
+            ctx.fillText(currentDialog.speaker, boxX + padding, boxY + 30);
+        }
+
+        const textY = currentDialog.speaker ? boxY + 60 : boxY + 40;
+        ctx.fillStyle = COLORS.textColor;
+        
+        const fullText = currentDialog.text;
+        const displayText = fullText.substring(0, dialogCharIndex);
+        
+        const lines = displayText.split('\n');
+        lines.forEach((line, i) => {
+            ctx.fillText(line, boxX + padding, textY + i * 24);
+        });
+
+        if (dialogCharIndex < fullText.length) {
+            dialogTimer++;
+            if (dialogTimer >= 2) {
+                dialogCharIndex++;
+                dialogTimer = 0;
+            }
+        } else {
+            const promptText = '▼ 按空格继续';
+            ctx.font = '14px "Noto Sans SC", sans-serif';
+            ctx.fillStyle = '#888';
+            ctx.fillText(promptText, boxX + boxW - 130, boxY + boxHeight - 15);
+        }
+    }
+
+    function advanceDialog() {
+        if (!currentDialog) return;
+
+        if (dialogCharIndex < currentDialog.text.length) {
+            dialogCharIndex = currentDialog.text.length;
+            return;
+        }
+
+        if (currentDialog.next) {
+            const nextCallback = currentDialog.next;
+            currentDialog = dialogQueue.shift();
+            if (currentDialog) {
+                dialogCharIndex = 0;
+            } else {
+                currentDialog = null;
+                if (nextCallback) nextCallback();
+                if (!dialogQueue.length && dialogQueue.onComplete) {
+                    dialogQueue.onComplete();
+                }
+            }
+        } else {
+            currentDialog = dialogQueue.shift();
+            if (currentDialog) {
+                dialogCharIndex = 0;
+            } else {
+                currentDialog = null;
+                if (dialogQueue.onComplete) {
+                    dialogQueue.onComplete();
+                }
+            }
+        }
+    }
+
+    function changeScene(newState) {
+        sceneTransitionDir = 1;
+        const transition = setInterval(() => {
+            sceneTransition += 0.05;
+            if (sceneTransition >= 1) {
+                clearInterval(transition);
+                gameState = newState;
+                sceneTransition = 1;
+                
+                if (newState === GameState.KITCHEN) {
+                    player.x = 100;
+                    player.y = 300;
+                } else if (newState === GameState.STUDY) {
+                    player.x = 320;
+                    player.y = 350;
+                } else if (newState === GameState.BEDROOM) {
+                    player.x = 320;
+                    player.y = 350;
+                } else if (newState === GameState.LIVING_ROOM) {
+                    player.x = 300;
+                    player.y = 300;
+                }
+                
+                const fadeOut = setInterval(() => {
+                    sceneTransition -= 0.05;
+                    if (sceneTransition <= 0) {
+                        clearInterval(fadeOut);
+                        sceneTransition = 0;
+                        sceneTransitionDir = 0;
+                    }
+                }, 20);
+            }
+        }, 20);
+    }
+
+    function getCollisions() {
+        if (!scenes[gameState]) return [];
+        return scenes[gameState].walls || [];
+    }
+
+    function checkCollision(x, y, w, h, walls) {
+        for (const wall of walls) {
+            if (x < wall.x + wall.w &&
+                x + w > wall.x &&
+                y < wall.y + wall.h &&
+                y + h > wall.y) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function checkObjectInteraction() {
+        if (!scenes[gameState]) return;
+        const objects = scenes[gameState].objects || [];
+        
+        nearObject = null;
+        const interactRange = 50;
+        
+        for (const obj of objects) {
+            const dx = (player.x + player.width/2) - (obj.x + obj.w/2);
+            const dy = (player.y + player.height/2) - (obj.y + obj.h/2);
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            
+            if (dist < interactRange + obj.w/2) {
+                nearObject = obj;
+                showInteractHint = true;
+                break;
+            }
+        }
+        
+        if (!nearObject) {
+            showInteractHint = false;
+        }
+    }
+
+    function interact() {
+        if (currentDialog) {
+            advanceDialog();
+            return;
+        }
+        
+        if (nearObject && nearObject.interact) {
+            nearObject.interact();
+        }
+    }
+
+    function update() {
+        if (gameState === GameState.INTRO) {
+            introTimer++;
+            if (introTimer > 3) {
+                introIndex = Math.min(introIndex + 1, 80);
+                introTimer = 0;
+            }
+            return;
+        }
+
+        if (gameState === GameState.FINALE) {
+            updateFinale();
+            return;
+        }
+
+        if (gameState === GameState.END) return;
+
+        if (currentDialog) {
+            return;
+        }
+
+        let dx = 0, dy = 0;
+        if (keys.up) { dy = -player.speed; player.direction = 'up'; }
+        if (keys.down) { dy = player.speed; player.direction = 'down'; }
+        if (keys.left) { dx = -player.speed; player.direction = 'left'; }
+        if (keys.right) { dx = player.speed; player.direction = 'right'; }
+
+        if (dx !== 0 && dy !== 0) {
+            dx *= 0.707;
+            dy *= 0.707;
+        }
+
+        const walls = getCollisions();
+        const newX = player.x + dx;
+        const newY = player.y + dy;
+
+        if (!checkCollision(newX, player.y, player.width, player.height, walls)) {
+            player.x = newX;
+        }
+        if (!checkCollision(player.x, newY, player.width, player.height, walls)) {
+            player.y = newY;
+        }
+
+        player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+        player.y = Math.max(80, Math.min(canvas.height - player.height, player.y));
+
+        player.isMoving = dx !== 0 || dy !== 0;
+        
+        if (player.isMoving) {
+            player.frameTimer++;
+            if (player.frameTimer > 8) {
+                player.frame = (player.frame + 1) % 4;
+                player.frameTimer = 0;
+            }
+        } else {
+            player.frame = 0;
+        }
+
+        checkObjectInteraction();
+    }
+
+    function updateFinale() {
+        finaleTimer++;
+
+        if (finalePhase === 0 && finaleTimer > 60) {
+            finalePhase = 1;
+            finaleTimer = 0;
+        }
+        
+        if (finalePhase === 1) {
+            for (let i = 0; i < 3; i++) {
+                particles.push({
+                    x: Math.random() * canvas.width,
+                    y: -10,
+                    vx: (Math.random() - 0.5) * 2,
+                    vy: Math.random() * 2 + 1,
+                    color: ['#FF6B6B', '#4ECDC4', '#FFE66D', '#95E1D3', '#F38181'][Math.floor(Math.random() * 5)],
+                    size: Math.random() * 6 + 4,
+                    rotation: Math.random() * Math.PI * 2
+                });
+            }
+            if (finaleTimer > 180) finalePhase = 2;
+        }
+
+        if (finalePhase === 2) {
+            tearDrop = Math.min(tearDrop + 0.5, 20);
+            if (finaleTimer > 300) finalePhase = 3;
+        }
+
+        particles = particles.filter(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.rotation += 0.1;
+            return p.y < canvas.height + 20;
+        });
+
+        if (finaleTimer > 400) {
+            gameState = GameState.END;
+        }
+    }
+
+    function drawPixelRect(x, y, w, h, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(Math.floor(x), Math.floor(y), w, h);
+    }
+
+    function drawFloor() {
+        for (let row = 0; row < ROWS; row++) {
+            for (let col = 0; col < COLS; col++) {
+                const isLight = (row + col) % 2 === 0;
+                drawPixelRect(col * TILE, row * TILE, TILE, TILE, 
+                    isLight ? COLORS.floorLight : COLORS.floor);
+            }
+        }
+    }
+
+    function drawWall() {
+        ctx.fillStyle = COLORS.wall;
+        ctx.fillRect(0, 0, canvas.width, 80);
+        
+        for (let i = 0; i < canvas.width; i += 16) {
+            ctx.fillStyle = '#9A8360';
+            ctx.fillRect(i, 70, 16, 10);
+        }
+    }
+
+    function drawWindow(x, y) {
+        drawPixelRect(x, y, 96, 80, COLORS.window);
+        
+        for (let row = 0; row < 4; row++) {
+            for (let col = 0; col < 3; col++) {
+                const isMoon = row === 0 && col === 2;
+                if (isMoon) {
+                    ctx.fillStyle = COLORS.moon;
+                    ctx.beginPath();
+                    ctx.arc(x + 75, y + 15, 8, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = COLORS.windowLight;
+                    ctx.fillRect(x + col * 32 + 4, y + row * 20 + 4, 24, 12);
+                }
+            }
+        }
+        
+        ctx.fillStyle = COLORS.doorFrame;
+        ctx.fillRect(x - 4, y - 4, 104, 88);
+        ctx.fillStyle = COLORS.door;
+        ctx.fillRect(x, y, 96, 80);
+        ctx.fillStyle = COLORS.doorFrame;
+        ctx.fillRect(x + 46, y, 4, 80);
+        ctx.fillRect(x, y + 38, 96, 4);
+    }
+
+    function drawDoor(x, y, w, h, label) {
+        ctx.fillStyle = COLORS.door;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = COLORS.doorFrame;
+        ctx.fillRect(x, y, w, 8);
+        ctx.fillRect(x, y, 8, h);
+        ctx.fillRect(x + w - 8, y, 8, h);
+        
+        ctx.fillStyle = '#B8860B';
+        ctx.fillRect(x + w - 20, y + h/2 - 6, 8, 12);
+        
+        if (label) {
+            ctx.fillStyle = '#FFF';
+            ctx.font = '12px "Noto Sans SC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, x + w/2, y - 5);
+            ctx.textAlign = 'left';
+        }
+    }
+
+    function drawTable(x, y, w, h) {
+        ctx.fillStyle = COLORS.table;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = '#A0522D';
+        ctx.fillRect(x, y, w, 8);
+        ctx.fillStyle = '#6B3810';
+        ctx.fillRect(x, y + h - 8, w, 8);
+    }
+
+    function drawCouch(x, y, w, h) {
+        ctx.fillStyle = COLORS.couch;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = COLORS.couchLight;
+        ctx.fillRect(x + 4, y + 4, w - 8, h/2);
+        ctx.fillStyle = '#5C0000';
+        ctx.fillRect(x, y + h - 12, w, 12);
+        
+        ctx.fillStyle = COLORS.couch;
+        ctx.fillRect(x - 10, y + 10, 16, h - 20);
+        ctx.fillRect(x + w - 6, y + 10, 16, h - 20);
+    }
+
+    function drawFridge(x, y, w, h) {
+        ctx.fillStyle = COLORS.fridge;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = '#E8E8E8';
+        ctx.fillRect(x + 4, y + 4, w - 8, h/2 - 4);
+        ctx.fillRect(x + 4, y + h/2, w - 8, h/2 - 4);
+        ctx.fillStyle = '#A9A9A9';
+        ctx.fillRect(x + w - 12, y + 20, 6, 20);
+        ctx.fillRect(x + w - 12, y + h/2 + 20, 6, 20);
+    }
+
+    function drawCounter(x, y, w, h) {
+        ctx.fillStyle = COLORS.counter;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = '#D2B48C';
+        ctx.fillRect(x, y, w, 8);
+    }
+
+    function drawBookcase(x, y, w, h) {
+        ctx.fillStyle = COLORS.bookcase;
+        ctx.fillRect(x, y, w, h);
+        
+        const shelfHeight = h / 4;
+        for (let i = 1; i < 4; i++) {
+            ctx.fillStyle = '#4A3728';
+            ctx.fillRect(x, y + i * shelfHeight - 4, w, 8);
+        }
+        
+        const bookColors = ['#8B0000', '#006400', '#00008B', '#8B4513', '#4B0082'];
+        for (let shelf = 0; shelf < 4; shelf++) {
+            for (let book = 0; book < 5; book++) {
+                ctx.fillStyle = bookColors[(shelf + book) % bookColors.length];
+                ctx.fillRect(x + 8 + book * 16, y + shelf * shelfHeight + 8, 12, shelfHeight - 16);
+            }
+        }
+    }
+
+    function drawBed(x, y, w, h) {
+        ctx.fillStyle = COLORS.bed;
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = '#C4A67C';
+        ctx.fillRect(x, y, w, 20);
+        
+        ctx.fillStyle = COLORS.bedPillow;
+        ctx.fillRect(x + 10, y + 25, 60, 40);
+        
+        ctx.fillStyle = '#8B7355';
+        ctx.fillRect(x, y + h - 15, w, 15);
+        ctx.fillRect(x, y + h - 15, 15, h);
+        ctx.fillRect(x + w - 15, y + h - 15, 15, h);
+    }
+
+    function drawWardrobe(x, y, w, h) {
+        ctx.fillStyle = '#654321';
+        ctx.fillRect(x, y, w, h);
+        
+        ctx.fillStyle = '#8B4513';
+        ctx.fillRect(x + w/2 - 2, y + 10, 4, h - 20);
+        
+        ctx.fillStyle = '#B8860B';
+        ctx.fillRect(x + w/4 - 4, y + h/2, 8, 12);
+        ctx.fillRect(x + 3*w/4 - 4, y + h/2, 8, 12);
+    }
+
+    function drawPlayer() {
+        const x = Math.floor(player.x);
+        const y = Math.floor(player.y);
+        
+        ctx.fillStyle = COLORS.playerSkin;
+        ctx.fillRect(x + 6, y + 2, 12, 8);
+        
+        ctx.fillStyle = '#333';
+        if (player.direction === 'up') {
+            ctx.fillRect(x + 6, y + 4, 12, 4);
+        } else if (player.direction === 'down') {
+            ctx.fillRect(x + 8, y + 4, 8, 4);
+        }
+        
+        ctx.fillStyle = COLORS.playerShirt;
+        ctx.fillRect(x + 4, y + 10, 16, 10);
+        
+        ctx.fillStyle = '#DC143C';
+        ctx.fillRect(x + 10, y + 10, 4, 8);
+        
+        ctx.fillStyle = COLORS.playerPants;
+        ctx.fillRect(x + 4, y + 20, 6, 12);
+        ctx.fillRect(x + 14, y + 20, 6, 12);
+        
+        if (player.isMoving) {
+            const legOffset = Math.sin(player.frame * Math.PI / 2) * 3;
+            ctx.fillStyle = COLORS.playerPants;
+            ctx.fillRect(x + 4, y + 20 + legOffset, 6, 12 - legOffset);
+            ctx.fillRect(x + 14, y + 20 - legOffset, 6, 12 + legOffset);
+        }
+        
+        ctx.fillStyle = '#333';
+        ctx.fillRect(x + 2, y + 2, 4, 4);
+        ctx.fillRect(x + 18, y + 2, 4, 4);
+    }
+
+    function drawNPC(x, y, type) {
+        const px = Math.floor(x);
+        const py = Math.floor(y);
+        
+        let skin = COLORS.playerSkin;
+        let cloth = COLORS.playerShirt;
+        
+        if (type === 'wife') {
+            cloth = COLORS.wifeDress;
+        } else if (type === 'friend1') {
+            cloth = COLORS.friend1;
+        } else if (type === 'friend2') {
+            cloth = COLORS.friend2;
+        } else if (type === 'friend3') {
+            cloth = COLORS.friend3;
+        } else if (type === 'friend4') {
+            cloth = COLORS.friend4;
+        }
+        
+        ctx.fillStyle = skin;
+        ctx.fillRect(px + 6, py + 2, 12, 8);
+        
+        ctx.fillStyle = cloth;
+        ctx.fillRect(px + 4, py + 10, 16, 14);
+        
+        ctx.fillStyle = COLORS.playerPants;
+        ctx.fillRect(px + 4, py + 24, 6, 8);
+        ctx.fillRect(px + 14, py + 24, 6, 8);
+    }
+
+    function drawCake() {
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2 - 20;
+        
+        ctx.fillStyle = COLORS.cake;
+        ctx.fillRect(cx - 60, cy, 120, 80);
+        ctx.fillStyle = '#FFC0CB';
+        ctx.fillRect(cx - 60, cy, 120, 20);
+        
+        for (let i = 0; i < 7; i++) {
+            const fx = cx - 50 + i * 16;
+            ctx.fillStyle = COLORS.fire;
+            ctx.fillRect(fx, cy - 15, 4, 15);
+            
+            const flicker = Math.sin(Date.now() / 100 + i) * 2;
+            ctx.fillStyle = '#FF4500';
+            ctx.fillRect(fx, cy - 12 + flicker, 4, 10);
+        }
+        
+        ctx.fillStyle = '#FF0000';
+        ctx.font = 'bold 20px "ZCOOL KuaiLe", cursive';
+        ctx.textAlign = 'center';
+        ctx.fillText('生日快乐', cx, cy + 50);
+        ctx.textAlign = 'left';
+    }
+
+    function drawParticles() {
+        particles.forEach(p => {
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rotation);
+            ctx.fillStyle = p.color;
+            ctx.fillRect(-p.size/2, -p.size/2, p.size, p.size);
+            ctx.restore();
+        });
+    }
+
+    function drawFinale() {
+        ctx.fillStyle = '#1a0a00';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        const warmGlow = ctx.createRadialGradient(
+            canvas.width/2, canvas.height/2, 0,
+            canvas.width/2, canvas.height/2, 300
+        );
+        warmGlow.addColorStop(0, 'rgba(255, 200, 100, 0.3)');
+        warmGlow.addColorStop(1, 'rgba(255, 200, 100, 0)');
+        ctx.fillStyle = warmGlow;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        if (finalePhase >= 1) {
+            drawCake();
+        }
+        
+        if (finalePhase >= 1) {
+            drawNPC(canvas.width/2 - 80, canvas.height/2 + 50, 'wife');
+            drawNPC(canvas.width/2 + 50, canvas.height/2 + 50, 'friend1');
+            drawNPC(canvas.width/2 - 150, canvas.height/2 + 40, 'friend2');
+            drawNPC(canvas.width/2 + 120, canvas.height/2 + 40, 'friend3');
+            drawNPC(canvas.width/2 - 30, canvas.height/2 + 70, 'friend4');
+            
+            drawPlayer();
+        }
+        
+        if (finalePhase >= 2) {
+            ctx.fillStyle = COLORS.playerSkin;
+            ctx.beginPath();
+            ctx.arc(player.x + 16, player.y + 14, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            const tearY = player.y + 14 + tearDrop;
+            ctx.fillStyle = '#87CEEB';
+            ctx.beginPath();
+            ctx.ellipse(player.x + 16, tearY, 2, tearDrop/2, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        drawParticles();
+        
+        if (finalePhase >= 2) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.fillRect(0, 0, canvas.width, 100);
+            
+            ctx.fillStyle = '#FFD700';
+            ctx.font = '24px "ZCOOL KuaiLe", cursive';
+            ctx.textAlign = 'center';
+            ctx.fillText('第37个生日', canvas.width/2, 40);
+            
+            ctx.fillStyle = '#FFF';
+            ctx.font = '16px "Noto Sans SC", sans-serif';
+            ctx.fillText('感谢你一直以来的陪伴', canvas.width/2, 70);
+            ctx.textAlign = 'left';
+        }
+        
+        if (gameState === GameState.END) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.fillStyle = '#FF6B6B';
+            ctx.font = '36px "ZCOOL KuaiLe", cursive';
+            ctx.textAlign = 'center';
+            ctx.fillText('感谢游玩', canvas.width/2, canvas.height/2 - 30);
+            
+            ctx.fillStyle = '#FFF';
+            ctx.font = '18px "Noto Sans SC", sans-serif';
+            ctx.fillText('THE END', canvas.width/2, canvas.height/2 + 20);
+            
+            ctx.fillStyle = '#888';
+            ctx.font = '14px "Noto Sans SC", sans-serif';
+            ctx.fillText('按 R 键重新开始', canvas.width/2, canvas.height/2 + 60);
+            ctx.textAlign = 'left';
+        }
+    }
+
+    function drawInteractHint() {
+        if (!showInteractHint || !nearObject || currentDialog) return;
+        
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillRect(nearObject.x - 10, nearObject.y - 30, nearObject.w + 20, 25);
+        
+        ctx.fillStyle = COLORS.interactHint;
+        ctx.font = '14px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('[空格] ' + nearObject.name, nearObject.x + nearObject.w/2, nearObject.y - 12);
+        ctx.textAlign = 'left';
+    }
+
+    function drawInventory() {
+        if (inventory.length === 0) return;
+        
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.fillRect(canvas.width - 150, 90, 140, 40);
+        
+        ctx.fillStyle = '#FFF';
+        ctx.font = '12px "Noto Sans SC", sans-serif';
+        ctx.fillText('道具:', canvas.width - 140, 108);
+        
+        ctx.fillStyle = '#FFD700';
+        ctx.font = '14px "Noto Sans SC", sans-serif';
+        inventory.forEach((item, i) => {
+            const displayName = item === 'study_key' ? '书房钥匙' : '主卧钥匙';
+            ctx.fillText('◆ ' + displayName, canvas.width - 140, 120 + i * 16);
+        });
+    }
+
+    function drawIntro() {
+        ctx.fillStyle = '#0a0a15';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        const text = '下班回家的路上，天色已晚...\n今天是5月21日，普通的一天。\n\n推开家门，迎接我的却是寂静...';
+        
+        ctx.fillStyle = '#FFF';
+        ctx.font = '18px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        
+        const displayText = text.substring(0, introIndex);
+        const lines = displayText.split('\n');
+        lines.forEach((line, i) => {
+            ctx.fillText(line, canvas.width/2, 180 + i * 30);
+        });
+        
+        if (introIndex >= 80) {
+            ctx.fillStyle = '#FFD700';
+            ctx.font = '16px "Noto Sans SC", sans-serif';
+            ctx.fillText('按 [空格] 开始', canvas.width/2, 400);
+        }
+        
+        ctx.textAlign = 'left';
+    }
+
+    function drawLivingRoom() {
+        drawFloor();
+        drawWall();
+        
+        drawWindow(240, 100);
+        
+        drawTable(260, 160, 80, 48);
+        scenes.living_room.objects.find(o => o.id === 'letter') && 
+            drawPixelRect(280, 168, 40, 24, COLORS.letter);
+        
+        drawCouch(100, 220, 140, 70);
+        
+        const photoObj = scenes.living_room.objects.find(o => o.id === 'photo');
+        if (photoObj) {
+            drawPixelRect(photoObj.x, photoObj.y, photoObj.w, photoObj.h, COLORS.photo);
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(photoObj.x - 2, photoObj.y - 2, photoObj.w + 4, photoObj.h + 4);
+        }
+        
+        drawDoor(590, 200, 50, 100, '厨房');
+        drawDoor(350, 420, 64, 60, '书房');
+        drawDoor(50, 420, 64, 60, '主卧');
+        
+        ctx.fillStyle = '#333';
+        ctx.fillRect(430, 270, 70, 60);
+        ctx.fillStyle = '#222';
+        ctx.fillRect(435, 275, 60, 50);
+        
+        const fridgeArea = scenes.kitchen.objects.find(o => o.id === 'fridge');
+        
+        const counterObj = scenes.living_room.objects.find(o => o.id === 'counter');
+    }
+
+    function drawKitchen() {
+        drawFloor();
+        drawWall();
+        
+        drawFridge(100, 120, 60, 120);
+        
+        drawCounter(220, 200, 200, 80);
+        
+        const apronObj = scenes.kitchen.objects.find(o => o.id === 'apron');
+        if (apronObj) {
+            ctx.fillStyle = '#FFE4E1';
+            ctx.fillRect(apronObj.x, apronObj.y, apronObj.w, apronObj.h);
+            ctx.fillStyle = '#FFB6C1';
+            ctx.fillRect(apronObj.x + 10, apronObj.y + 10, apronObj.w - 20, 30);
+        }
+        
+        ctx.fillStyle = '#555';
+        ctx.fillRect(220, 220, 100, 60);
+        ctx.fillStyle = '#333';
+        ctx.fillRect(225, 225, 40, 30);
+        ctx.fillRect(275, 225, 40, 30);
+        
+        drawDoor(10, 200, 50, 100, '客厅');
+    }
+
+    function drawStudy() {
+        drawFloor();
+        drawWall();
+        
+        drawBookcase(80, 150, 100, 200);
+        
+        drawTable(380, 180, 140, 90);
+        ctx.fillStyle = '#F5F5DC';
+        ctx.fillRect(390, 200, 120, 60);
+        
+        if (flags.readDiary) {
+            ctx.fillStyle = COLORS.diary;
+            ctx.fillRect(420, 210, 60, 40);
+        }
+        
+        ctx.fillStyle = '#DEB887';
+        ctx.fillRect(450, 200, 50, 70);
+        
+        drawPixelRect(510, 160, 32, 48, '#F0E68C');
+        
+        ctx.fillStyle = '#8B7355';
+        ctx.fillRect(500, 180, 50, 20);
+        
+        drawDoor(300, 420, 64, 60, '客厅');
+    }
+
+    function drawBedroom() {
+        drawFloor();
+        drawWall();
+        
+        drawBed(120, 150, 180, 140);
+        
+        if (!flags.readBedLetter) {
+            drawPixelRect(180, 200, 60, 40, COLORS.letter);
+        }
+        
+        if (!flags.wifeAppeared) {
+            drawWardrobe(420, 130, 100, 180);
+        } else {
+            ctx.fillStyle = '#654321';
+            ctx.fillRect(420, 130, 100, 180);
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(420, 130, 100, 180);
+        }
+        
+        ctx.fillStyle = '#DEB887';
+        ctx.fillRect(60, 320, 100, 70);
+        
+        if (flags.readBedLetter || flags.wifeAppeared) {
+            ctx.fillStyle = '#FF69B4';
+            ctx.fillRect(300, 80, 200, 60);
+            ctx.fillStyle = '#FF1493';
+            for (let i = 0; i < 10; i++) {
+                ctx.beginPath();
+                ctx.arc(320 + i * 18, 100, 15, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        
+        drawDoor(300, 420, 64, 60, '客厅');
+    }
+
+    function render() {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (gameState === GameState.INTRO) {
+            drawIntro();
+            return;
+        }
+
+        if (gameState === GameState.FINALE || gameState === GameState.END) {
+            drawFinale();
+            return;
+        }
+
+        switch(gameState) {
+            case GameState.LIVING_ROOM:
+                drawLivingRoom();
+                break;
+            case GameState.KITCHEN:
+                drawKitchen();
+                break;
+            case GameState.STUDY:
+                drawStudy();
+                break;
+            case GameState.BEDROOM:
+                drawBedroom();
+                break;
+        }
+
+        drawPlayer();
+        drawInteractHint();
+        drawInventory();
+        drawDialog();
+
+        if (sceneTransition > 0) {
+            ctx.fillStyle = `rgba(0, 0, 0, ${sceneTransition})`;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+    }
+
+    function resetGame() {
+        gameState = GameState.INTRO;
+        player.x = 320;
+        player.y = 350;
+        player.direction = 'down';
+        inventory = [];
+        dialogQueue = [];
+        currentDialog = null;
+        particles = [];
+        finalePhase = 0;
+        finaleTimer = 0;
+        tearDrop = 0;
+        introIndex = 0;
+        introTimer = 0;
+        
+        Object.keys(flags).forEach(key => flags[key] = false);
+    }
+
+    function gameLoop() {
+        update();
+        render();
+        requestAnimationFrame(gameLoop);
+    }
+
+    document.addEventListener('keydown', (e) => {
+        switch(e.code) {
+            case 'ArrowUp':
+            case 'KeyW':
+                keys.up = true;
+                break;
+            case 'ArrowDown':
+            case 'KeyS':
+                keys.down = true;
+                break;
+            case 'ArrowLeft':
+            case 'KeyA':
+                keys.left = true;
+                break;
+            case 'ArrowRight':
+            case 'KeyD':
+                keys.right = true;
+                break;
+            case 'Space':
+            case 'Enter':
+                if (!keys.interactPressed) {
+                    keys.interact = true;
+                    keys.interactPressed = true;
+                    
+                    if (gameState === GameState.INTRO && introIndex >= 80) {
+                        changeScene(GameState.LIVING_ROOM);
+                    } else {
+                        interact();
+                    }
+                }
+                break;
+            case 'KeyR':
+                if (gameState === GameState.END) {
+                    resetGame();
+                }
+                break;
+        }
+        
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+            e.preventDefault();
+        }
+    });
+
+    document.addEventListener('keyup', (e) => {
+        switch(e.code) {
+            case 'ArrowUp':
+            case 'KeyW':
+                keys.up = false;
+                break;
+            case 'ArrowDown':
+            case 'KeyS':
+                keys.down = false;
+                break;
+            case 'ArrowLeft':
+            case 'KeyA':
+                keys.left = false;
+                break;
+            case 'ArrowRight':
+            case 'KeyD':
+                keys.right = false;
+                break;
+            case 'Space':
+            case 'Enter':
+                keys.interact = false;
+                keys.interactPressed = false;
+                break;
+        }
+    });
+
+    gameLoop();
+    </script>
+</body>
+</html>
