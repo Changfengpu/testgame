@@ -471,17 +471,12 @@
                         if (!flags.wifeAppeared) {
                             flags.wifeAppeared = true;
                             showDialog([
-                                { speaker: '???', text: 'Surprise！！！',
-                                    next: () => {
-                                        showDialog([
-                                            { speaker: '妻子', text: '老公！生日快乐！！\n我等你好久了～' }
-                                        ]);
-                                    }
-                                }
+                                { speaker: '???', text: 'Surprise！！！' },
+                                { speaker: '妻子', text: '老公！生日快乐！！\n我等你好久了～' }
                             ], () => {
                                 setTimeout(() => {
                                     changeScene(GameState.FINALE);
-                                }, 1500);
+                                }, 1000);
                             });
                         } else {
                             showDialog([
@@ -618,6 +613,13 @@
                 } else if (newState === GameState.LIVING_ROOM) {
                     player.x = 300;
                     player.y = 300;
+                } else if (newState === GameState.FINALE) {
+                    player.x = canvas.width / 2 - 12;
+                    player.y = canvas.height / 2 + 50;
+                    finalePhase = 0;
+                    finaleTimer = 0;
+                    tearDrop = 0;
+                    particles = [];
                 }
                 
                 const fadeOut = setInterval(() => {
@@ -1059,16 +1061,19 @@
         ctx.fillStyle = warmGlow;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        
         if (finalePhase >= 1) {
             drawCake();
         }
         
         if (finalePhase >= 1) {
-            drawNPC(canvas.width/2 - 80, canvas.height/2 + 50, 'wife');
-            drawNPC(canvas.width/2 + 50, canvas.height/2 + 50, 'friend1');
-            drawNPC(canvas.width/2 - 150, canvas.height/2 + 40, 'friend2');
-            drawNPC(canvas.width/2 + 120, canvas.height/2 + 40, 'friend3');
-            drawNPC(canvas.width/2 - 30, canvas.height/2 + 70, 'friend4');
+            drawNPC(centerX - 100, centerY + 60, 'wife');
+            drawNPC(centerX + 60, centerY + 50, 'friend1');
+            drawNPC(centerX - 180, centerY + 40, 'friend2');
+            drawNPC(centerX + 140, centerY + 40, 'friend3');
+            drawNPC(centerX - 20, centerY + 70, 'friend4');
             
             drawPlayer();
         }
@@ -1076,13 +1081,13 @@
         if (finalePhase >= 2) {
             ctx.fillStyle = COLORS.playerSkin;
             ctx.beginPath();
-            ctx.arc(player.x + 16, player.y + 14, 3, 0, Math.PI * 2);
+            ctx.arc(player.x + 12, player.y + 10, 3, 0, Math.PI * 2);
             ctx.fill();
             
-            const tearY = player.y + 14 + tearDrop;
+            const tearY = player.y + 10 + tearDrop;
             ctx.fillStyle = '#87CEEB';
             ctx.beginPath();
-            ctx.ellipse(player.x + 16, tearY, 2, tearDrop/2, 0, 0, Math.PI * 2);
+            ctx.ellipse(player.x + 12, tearY, 2, tearDrop/2, 0, 0, Math.PI * 2);
             ctx.fill();
         }
         
@@ -1095,11 +1100,11 @@
             ctx.fillStyle = '#FFD700';
             ctx.font = '24px "ZCOOL KuaiLe", cursive';
             ctx.textAlign = 'center';
-            ctx.fillText('第37个生日', canvas.width/2, 40);
+            ctx.fillText('第37个生日', centerX, 40);
             
             ctx.fillStyle = '#FFF';
             ctx.font = '16px "Noto Sans SC", sans-serif';
-            ctx.fillText('感谢你一直以来的陪伴', canvas.width/2, 70);
+            ctx.fillText('感谢你一直以来的陪伴', centerX, 70);
             ctx.textAlign = 'left';
         }
         
